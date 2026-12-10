@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Walls</title>
+<meta name="claude:search" content="A phone wallpaper gallery run by one person. The owner uploads pictures and can remove them; visitors browse the grid, open a picture full size and save it.">
+<style>
+:root{color-scheme:light;--bg:#f4f2fb;--ink:#201a40;--card:#fff;--accent:#d92e6f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#120e28;--ink:#f1ecff;--card:#221b46;--accent:#ff77a8}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#120e28;--ink:#f1ecff;--card:#221b46;--accent:#ff77a8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 ui-rounded,system-ui,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem}
+h1{margin:.25rem 0;font-size:2.2rem}
+button,.add{font:700 1rem ui-rounded,system-ui,sans-serif;color:var(--ink);background:var(--card);border:2px solid var(--accent);border-radius:2rem;padding:.5rem 1rem;cursor:pointer}
+.add{display:block;text-align:center;margin:.75rem 0}
+.add input{position:absolute;opacity:0;width:1px}
+.add:focus-within,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin-top:1rem}
+#grid button{padding:0;border:0;border-radius:.7rem;overflow:hidden;aspect-ratio:9/16}
+img{width:100%;height:100%;object-fit:cover;display:block}
+dialog{background:var(--card);color:var(--ink);border:0;border-radius:1rem;padding:.75rem;width:min(92vw,22rem)}
+dialog::backdrop{background:#000c}
+dialog img{height:auto;max-height:65vh;object-fit:contain}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+[hidden]{display:none!important}
+input[type=search],input[type=text],select{width:100%;font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--accent);border-radius:.7rem;padding:.5rem;margin:.35rem 0}
+#chips{display:flex;flex-wrap:wrap;gap:.4rem}
+#chips button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+</style>
+</head>
+<body>
+<main>
+<h1>My Walls</h1>
+<button id="login">Owner sign in</button>
+<dialog id="signin"><form method="dialog"><label>Email<input type="text" id="email" inputmode="email"></label><label>Password<input type="password" id="pass" style="width:100%;font:inherit;padding:.5rem"></label><div class="row"><button value="ok">Sign in</button><button value="no">Cancel</button></div></form></dialog>
+<datalist id="cats"></datalist>
+<dialog id="form"><form method="dialog"><img id="preview" alt="Picture to add"><label>Name<input type="text" id="newname" maxlength="80"></label><label>Category (pick one or type a new one)<input type="text" id="newcat" list="cats" maxlength="30"></label><div class="row"><button value="ok">Add wallpaper</button><button value="skip">Skip</button></div></form></dialog>
+<div id="add" hidden><label class="add">Add wallpapers<input type="file" id="files" accept="image/*" multiple></label></div>
+<input type="search" id="q" placeholder="Search wallpapers" aria-label="Search wallpapers">
+<div id="chips"></div>
+<p id="status" role="status">Loading wallpapers…</p>
+<div id="grid"></div>
+<dialog id="view">
+<img id="big" alt="Selected wallpaper">
+<div id="edit" hidden><label>Name<input type="text" id="name" maxlength="80"></label><label>Category<input type="text" id="cat" list="cats" maxlength="30"></label><button id="update">Save changes</button></div>
+<div class="row"><button id="save">Save</button><button id="del" hidden>Delete</button><button id="close">Close</button></div>
+<p id="msg" role="status"></p>
+</dialog>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 1) Fill in these three lines
+const URL_='https://qefkrzrkqirygvfnsxmo.supabase.co';
+const KEY='sb_publishable_UHw1aRkIUGQcZm2BS_H87A_mvo5Cc5R'; // never the secret or service_role key
+const OWNER_EMAIL='nghtcore838@gmail.com';
+
+const $=id=>document.getElementById(id),say=t=>$('status').textContent=t;
+const CATS=['Anime','Nature','Space','Neon','Minimal','Other'];
+let sb,docs=[],picked='All',owner=false,current;
+function ask(file){
+  return new Promise(done=>{
+    const url=URL.createObjectURL(file),form=$('form');
+    $('preview').src=url;$('newname').value=file.name.replace(/\.[^.]+$/,'').slice(0,80);form.returnValue='';
+    form.onclose=()=>{URL.revokeObjectURL(url);done(form.returnValue=='ok'?{name:$('newname').value.trim(),cat:$('newcat').value.trim()||'Other'}:null)};
+    form.showModal();
+  });
+}
+const link=(w,o)=>sb.storage.from('walls').getPublicUrl(w.path,o).data.publicUrl;
+function chips(){
+  const all=[...new Set([...CATS,...docs.map(d=>d.cat)])];
+  $('cats').replaceChildren(...all.map(c=>new Option(c)));
+  $('chips').replaceChildren(...['All',...all].map(c=>{
+    const b=document.createElement('button');b.textContent=c;b.setAttribute('aria-pressed',c==picked);
+    b.onclick=()=>{picked=c;chips();render()};return b;
+  }));
+}
+function render(){
+  const q=$('q').value.trim().toLowerCase();
+  const found=docs.filter(d=>(picked=='All'||d.cat==picked)&&`${d.name} ${d.cat}`.toLowerCase().includes(q));
+  $('grid').replaceChildren(...found.map(w=>{
+    const b=document.createElement('button'),i=document.createElement('img');
+    i.src=link(w);i.alt=w.name||'Wallpaper';i.loading='lazy';b.append(i);
+    b.onclick=()=>{current=w;$('big').src=i.src;$('msg').textContent='';$('del').textContent='Delete';$('del').hidden=$('edit').hidden=!owner;$('name').value=w.name;$('cat').value=w.cat;$('view').showModal()};
+    return b;
+  }));
+  say(found.length?'':docs.length?'No wallpapers match.':'No wallpapers yet.');
+}
+async function load(){
+  const {data,error}=await sb.from('walls').select('*').order('created_at',{ascending:false});
+  if(error)return say('Couldn’t load: '+error.message);
+  docs=data;chips();render();
+}
+async function start(){
+  chips();
+  if(URL_.startsWith('PASTE'))return say('Add your Supabase URL and key in the code first.');
+  if(!window.supabase)return say('Check your internet connection, then reload.');
+  sb=window.supabase.createClient(URL_,KEY);
+  sb.auth.onAuthStateChange((e,s)=>{owner=s?.user?.email===OWNER_EMAIL;$('add').hidden=!owner;$('login').textContent=s?'Sign out':'Owner sign in'});
+  await load();
+}
+$('login').onclick=async()=>{
+  if(!sb)return;
+  const {data}=await sb.auth.getSession();
+  if(data.session)return sb.auth.signOut();
+  $('signin').showModal();
+};
+$('signin').onclose=async()=>{
+  if($('signin').returnValue!='ok')return;
+  $('signin').returnValue='';
+  const {error}=await sb.auth.signInWithPassword({email:$('email').value.trim(),password:$('pass').value});
+  $('pass').value='';
+  if(error)say('Sign in failed: '+error.message);
+};
+$('files').onchange=async e=>{
+  let problem='';
+  for(const f of [...e.target.files]){
+    const info=await ask(f);
+    if(!info)continue;
+    say('Adding '+info.name+'…');
+    const path=Date.now()+'.'+(f.type.split('/')[1]||'jpg').split('+')[0];
+    let {error}=await sb.storage.from('walls').upload(path,f,{contentType:f.type});
+    if(!error)({error}=await sb.from('walls').insert({...info,path}));
+    if(error)problem=error.message;
+  }
+  e.target.value='';
+  await load();
+  if(problem)say('Some pictures weren’t added: '+problem);
+};
+$('q').oninput=()=>render();
+$('save').onclick=()=>{location.href=link(current,{download:true})};
+$('update').onclick=async()=>{
+  const {error}=await sb.from('walls').update({name:$('name').value.trim(),cat:$('cat').value.trim()||'Other'}).eq('id',current.id);
+  $('msg').textContent=error?error.message:'Changes saved.';
+  if(!error)load();
+};
+$('del').onclick=async()=>{
+  if($('del').textContent=='Delete'){$('del').textContent='Tap again to delete';return}
+  const {error}=await sb.from('walls').delete().eq('id',current.id);
+  if(error)return $('msg').textContent=error.message;
+  await sb.storage.from('walls').remove([current.path]);
+  $('view').close();load();
+};
+$('close').onclick=()=>$('view').close();
+start();
+</script>
+</body>
+</html>
