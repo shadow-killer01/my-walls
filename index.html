@@ -28,7 +28,18 @@ dialog img{height:auto;max-height:65vh;object-fit:contain}
 input[type=search],input[type=text],select{width:100%;font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--accent);border-radius:.7rem;padding:.5rem;margin:.35rem 0}
 #chips{display:flex;flex-wrap:wrap;gap:.4rem}
 #chips button[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+body{background:radial-gradient(circle at 100% 0,#ff77a844,transparent 22rem),radial-gradient(circle at 0 40%,#6a5cff44,transparent 24rem),var(--bg);min-height:100vh}
+h1{font-size:2.6rem;background:linear-gradient(90deg,#ff4f91,#8a6bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+input[type=search]{border-radius:2rem;padding:.75rem 1.1rem}
+#grid{gap:.65rem}
+#grid button{position:relative;border-radius:1rem;box-shadow:0 6px 18px #0005;transition:transform .15s}
+#grid button:active{transform:scale(.96)}
+#grid button.fav::after{content:"❤️";position:absolute;top:.35rem;right:.35rem}
 </style>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#120e28">
 </head>
 <body>
 <main>
@@ -36,7 +47,7 @@ input[type=search],input[type=text],select{width:100%;font:inherit;color:var(--i
 <button id="login">Owner sign in</button>
 <dialog id="signin"><form method="dialog"><label>Email<input type="text" id="email" inputmode="email"></label><label>Password<input type="password" id="pass" style="width:100%;font:inherit;padding:.5rem"></label><div class="row"><button value="ok">Sign in</button><button value="no">Cancel</button></div></form></dialog>
 <datalist id="cats"></datalist>
-<dialog id="form"><form method="dialog"><img id="preview" alt="Picture to add"><label>Name<input type="text" id="newname" maxlength="80"></label><label>Category (pick one or type a new one)<input type="text" id="newcat" list="cats" maxlength="30"></label><div class="row"><button value="ok">Add wallpaper</button><button value="skip">Skip</button></div></form></dialog>
+<dialog id="form"><form method="dialog"><img id="preview" alt="Picture to add"><label>Name<input type="text" id="newname" maxlength="80"></label><label>Category (pick one or type a new one)<input type="text" id="newcat" list="cats" maxlength="30"></label><div class="row"><button value="ok">Add</button><button value="skip">Cancel</button></div></form></dialog>
 <div id="add" hidden><label class="add">Add wallpapers<input type="file" id="files" accept="image/*" multiple></label></div>
 <input type="search" id="q" placeholder="Search wallpapers" aria-label="Search wallpapers">
 <div id="chips"></div>
@@ -45,7 +56,7 @@ input[type=search],input[type=text],select{width:100%;font:inherit;color:var(--i
 <dialog id="view">
 <img id="big" alt="Selected wallpaper">
 <div id="edit" hidden><label>Name<input type="text" id="name" maxlength="80"></label><label>Category<input type="text" id="cat" list="cats" maxlength="30"></label><button id="update">Save changes</button></div>
-<div class="row"><button id="save">Save</button><button id="del" hidden>Delete</button><button id="close">Close</button></div>
+<div class="row"><button id="fav">🤍 Favorite</button><button id="save">Save</button><button id="del" hidden>Delete</button><button id="close">Close</button></div>
 <p id="msg" role="status"></p>
 </dialog>
 </main>
@@ -58,31 +69,35 @@ const OWNER_EMAIL='nghtcore838@gmail.com';
 
 const $=id=>document.getElementById(id),say=t=>$('status').textContent=t;
 const CATS=['Anime','Nature','Space','Neon','Minimal','Other'];
+const FAV='❤️ Favorites';
+let favs=new Set();
+try{favs=new Set(JSON.parse(localStorage.getItem('favs')||'[]'))}catch(e){}
 let sb,docs=[],picked='All',owner=false,current;
-function ask(file){
+function ask(file,count){
   return new Promise(done=>{
     const url=URL.createObjectURL(file),form=$('form');
-    $('preview').src=url;$('newname').value=file.name.replace(/\.[^.]+$/,'').slice(0,80);form.returnValue='';
+    $('preview').src=url;$('newname').value=file.name.replace(/\.[^.]+$/,'').slice(0,80);form.returnValue='';$('newname').parentElement.hidden=count>1;
     form.onclose=()=>{URL.revokeObjectURL(url);done(form.returnValue=='ok'?{name:$('newname').value.trim(),cat:$('newcat').value.trim()||'Other'}:null)};
     form.showModal();
   });
 }
 const link=(w,o)=>sb.storage.from('walls').getPublicUrl(w.path,o).data.publicUrl;
+const heart=()=>$('fav').textContent=favs.has(current.id)?'❤️ Favorited':'🤍 Favorite';
 function chips(){
   const all=[...new Set([...CATS,...docs.map(d=>d.cat)])];
   $('cats').replaceChildren(...all.map(c=>new Option(c)));
-  $('chips').replaceChildren(...['All',...all].map(c=>{
+  $('chips').replaceChildren(...['All',FAV,...all].map(c=>{
     const b=document.createElement('button');b.textContent=c;b.setAttribute('aria-pressed',c==picked);
     b.onclick=()=>{picked=c;chips();render()};return b;
   }));
 }
 function render(){
   const q=$('q').value.trim().toLowerCase();
-  const found=docs.filter(d=>(picked=='All'||d.cat==picked)&&`${d.name} ${d.cat}`.toLowerCase().includes(q));
+  const found=docs.filter(d=>(picked=='All'||(picked==FAV?favs.has(d.id):d.cat==picked))&&`${d.name} ${d.cat}`.toLowerCase().includes(q));
   $('grid').replaceChildren(...found.map(w=>{
     const b=document.createElement('button'),i=document.createElement('img');
-    i.src=link(w);i.alt=w.name||'Wallpaper';i.loading='lazy';b.append(i);
-    b.onclick=()=>{current=w;$('big').src=i.src;$('msg').textContent='';$('del').textContent='Delete';$('del').hidden=$('edit').hidden=!owner;$('name').value=w.name;$('cat').value=w.cat;$('view').showModal()};
+    i.src=link(w);i.alt=w.name||'Wallpaper';i.loading='lazy';b.append(i);if(favs.has(w.id))b.className='fav';
+    b.onclick=()=>{current=w;$('big').src=i.src;$('msg').textContent='';$('del').textContent='Delete';$('del').hidden=$('edit').hidden=!owner;$('name').value=w.name;$('cat').value=w.cat;heart();$('view').showModal()};
     return b;
   }));
   say(found.length?'':docs.length?'No wallpapers match.':'No wallpapers yet.');
@@ -114,19 +129,24 @@ $('signin').onclose=async()=>{
   if(error)say('Sign in failed: '+error.message);
 };
 $('files').onchange=async e=>{
-  let problem='';
-  for(const f of [...e.target.files]){
-    const info=await ask(f);
-    if(!info)continue;
-    say('Adding '+info.name+'…');
-    const path=Date.now()+'.'+(f.type.split('/')[1]||'jpg').split('+')[0];
+  const files=[...e.target.files];let problem='';
+  const info=files.length&&await ask(files[0],files.length);
+  for(const [n,f] of (info?files:[]).entries()){
+    say(`Adding ${n+1} of ${files.length}…`);
+    const name=files.length>1?f.name.replace(/\.[^.]+$/,'').slice(0,80):info.name;
+    const path=Date.now()+'-'+n+'.'+(f.type.split('/')[1]||'jpg').split('+')[0];
     let {error}=await sb.storage.from('walls').upload(path,f,{contentType:f.type});
-    if(!error)({error}=await sb.from('walls').insert({...info,path}));
+    if(!error)({error}=await sb.from('walls').insert({name,cat:info.cat,path}));
     if(error)problem=error.message;
   }
   e.target.value='';
   await load();
   if(problem)say('Some pictures weren’t added: '+problem);
+};
+$('fav').onclick=()=>{
+  favs.has(current.id)?favs.delete(current.id):favs.add(current.id);
+  try{localStorage.setItem('favs',JSON.stringify([...favs]))}catch(e){}
+  heart();render();
 };
 $('q').oninput=()=>render();
 $('save').onclick=()=>{location.href=link(current,{download:true})};
